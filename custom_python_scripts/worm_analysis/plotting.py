@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgb
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import AutoMinorLocator, MultipleLocator
 
 from .metrics import (
@@ -36,6 +38,15 @@ REVERSE_BOUT_COLOR = "#c45c5c"
 SPEED_LINE_COLOR = "#2c6e49"
 REVERSAL_CIRCLE_COLOR = "#ffdd33"
 INACTIVE_LINE_COLOR = "#9aa0a6"
+ACTIVE_SHADE_COLOR = "#a3b18a"
+ACTIVE_SHADE_ALPHA = 0.25
+
+# Speed panel of the per-worm board (plot_metrics_board): the same look as the
+# one-worm-per-strain speed traces in worm_analysis.ipynb (section 2a).
+BOARD_FORWARD_COLOR = "#000000"
+BOARD_REVERSE_COLOR = "#B00000"
+BOARD_REVERSAL_MARKER = "o"
+BOARD_REVERSAL_MARKER_SIZE = 24
 
 
 def _fps_from_frames_per_minute(frames_per_minute: int = FRAMES_PER_MINUTE) -> float:
@@ -999,12 +1010,79 @@ def plot_worm_summary(
     return fig
 
 
+def _add_activity_key(
+    ax: plt.Axes,
+    *,
+    forward_color: str = BOARD_FORWARD_COLOR,
+    reverse_color: str = BOARD_REVERSE_COLOR,
+    active_color: str = ACTIVE_SHADE_COLOR,
+    active_alpha: float = ACTIVE_SHADE_ALPHA,
+    reversal_color: str = REVERSAL_CIRCLE_COLOR,
+    reversal_marker: str = BOARD_REVERSAL_MARKER,
+    reversal_marker_size: float = BOARD_REVERSAL_MARKER_SIZE,
+) -> None:
+    """Key just below the speed panel: trace colors, shading and markers."""
+    handles = [
+        Line2D([], [], color=forward_color, lw=1.5, label="forward bout"),
+        Line2D([], [], color=reverse_color, lw=1.5, label="reverse bout"),
+        Patch(
+            facecolor=_blend_on_white(active_color, active_alpha),
+            edgecolor="#999999",
+            linewidth=0.6,
+            label="shaded = active",
+        ),
+        Patch(
+            facecolor="white",
+            edgecolor="#999999",
+            linewidth=0.6,
+            label="unshaded = inactive/skeleton loss",
+        ),
+        Line2D(
+            [],
+            [],
+            linestyle="none",
+            marker=reversal_marker,
+            markersize=float(np.sqrt(reversal_marker_size)),
+            markerfacecolor=reversal_color,
+            markeredgecolor="#333333",
+            markeredgewidth=0.7,
+            label="active reversal",
+        ),
+    ]
+    ax.legend(
+        handles=handles,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.04),
+        ncol=len(handles),
+        frameon=False,
+        fontsize=8,
+        handlelength=1.4,
+        columnspacing=1.2,
+        borderaxespad=0.2,
+    )
+
+
 def plot_metrics_board(
     result: MetricsResult,
     *,
     figsize: tuple = (10, 7.5),
+    forward_color: str = BOARD_FORWARD_COLOR,
+    reverse_color: str = BOARD_REVERSE_COLOR,
+    reversal_color: str = REVERSAL_CIRCLE_COLOR,
+    reversal_marker: str = BOARD_REVERSAL_MARKER,
+    reversal_marker_size: float = BOARD_REVERSAL_MARKER_SIZE,
+    active_color: str = ACTIVE_SHADE_COLOR,
+    active_alpha: float = ACTIVE_SHADE_ALPHA,
 ) -> plt.Figure:
-    """Speed + centroid activity traces + key numbers for one worm."""
+    """Speed + centroid activity traces + key numbers for one worm.
+
+    The speed panel matches the one-worm-per-strain traces: forward speed in
+    ``forward_color`` (black), reverse speed in ``reverse_color`` (dark red),
+    and active reversals as ``reversal_marker`` circles in ``reversal_color``
+    (yellow). The shaded background marks active movement; unshaded stretches
+    are inactive dwelling. A key just below the panel explains the trace
+    colors (forward / reverse bout), the shading and the markers.
+    """
     fig, axes = plt.subplots(
         3, 1, figsize=figsize, gridspec_kw={"height_ratios": [3, 2.2, 1.0]}, sharex=True
     )
@@ -1021,6 +1099,14 @@ def plot_metrics_board(
         ),
         ax=axes[0],
         frames_per_minute=fpm,
+        line_color=forward_color,
+        reverse_color=reverse_color,
+        reversal_color=reversal_color,
+        reversal_marker=reversal_marker,
+        reversal_marker_size=reversal_marker_size,
+        active_color=active_color,
+        active_alpha=active_alpha,
+        show_legend=False,
         reversal_dwell_frames=(
             1
             if not getattr(m, "use_reversal_sustain_filter", True)
@@ -1028,12 +1114,24 @@ def plot_metrics_board(
         ),
     )
     axes[0].set_xlabel("")
+    _add_activity_key(
+        axes[0],
+        forward_color=forward_color,
+        reverse_color=reverse_color,
+        active_color=active_color,
+        active_alpha=active_alpha,
+        reversal_color=reversal_color,
+        reversal_marker=reversal_marker,
+        reversal_marker_size=reversal_marker_size,
+    )
 
     if result.frames is not None and "centroid_bl_s" in result.frames.columns:
         thr = float(getattr(m, "centroid_threshold_bl_s", 0.1))
         win = float(getattr(m, "centroid_window_s", 15.0))
         frames = _ensure_frame_column(result.frames, frames_per_minute=fpm)
-        _shade_active_windows(axes[1], frames, frames_per_minute=fpm)
+        _shade_active_windows(
+            axes[1], frames, frames_per_minute=fpm, color=active_color, alpha=active_alpha
+        )
         x = frames["frame"].to_numpy(dtype=float)
         y = pd.to_numeric(frames["centroid_bl_s"], errors="coerce").to_numpy(dtype=float)
         finite = np.isfinite(y)
@@ -1049,6 +1147,9 @@ def plot_metrics_board(
     else:
         axes[1].text(0.5, 0.5, "no centroid BL/s", ha="center", va="center", transform=axes[1].transAxes)
         axes[1].set_ylabel("centroid BL/s")
+    # sharex puts tick labels only on the bottom row, which is the text panel
+    # (axis off); show the frame numbers under the centroid panel instead.
+    axes[1].tick_params(axis="x", labelbottom=True)
 
 
     axes[2].axis("off")
